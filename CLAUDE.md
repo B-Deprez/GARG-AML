@@ -14,18 +14,40 @@ accompanies:
 
 ## 1. Read this first — current focus
 
-The repository is in a **peer-review revision cycle**. Two reference documents in the
-project define the work; **read them before starting any task**:
+The repository is in a **peer-review revision cycle** — now **round 2** of the JFDS review.
+Two reference documents in the project define the work; **read them before starting any
+task**:
 
 - `GARG-AML_review_feedback.md` — the reviewer comments and what each one asks for.
-- `GARG-AML_code_changes.md` — the 13 numbered code tasks, with full specifications.
+  Section A is round 2 (current); round 1 is archived in Section B, JMLC in Section C.
+- `GARG-AML_code_changes.md` — the numbered code tasks with full specifications: **tasks
+  1–13 (round 1, code-complete)** and **tasks 14–21 (round 2)**. Start from its "Round 2 —
+  read this first" block.
 
 **Task numbering.** "Task *n*" always means the numbering in `GARG-AML_code_changes.md`
-— that is the canonical list. The priority table in `GARG-AML_review_feedback.md` is a
-*separate* reviewer-facing ordering and is labelled **P1–P13** to avoid collision; do not
-mix the two indices (code task 12 = model naming, P12 = the typo lists).
+— that is the canonical list. The priority tables in `GARG-AML_review_feedback.md` are
+*separate* reviewer-facing orderings — **P1–P13** (round 1) and **Q1–Q11** (round 2) — and
+the round-2 reviewer comments are labelled **R1b-n / R2b-n**; do not mix these indices with
+task numbers (code task 12 = model naming, P12 = the typo lists).
 
-**Branch:** work on the revision branch (`revision-jfds`), never on `main` (protected).
+**Branch:** round 2 is done on a new branch the author cuts from `main` (`revision-jfds` is
+merged and superseded; the name is set when the branch is created). Never work on `main`
+(protected).
+
+**Round 2 in four lines** (details and evidence in the two documents; all measured
+2026-11-19, re-derive with the task scripts before relying on them):
+
+- R2's "P@1000 is impossible for a 30 % test set" is a **text** problem: Table 12 is the
+  pooled out-of-fold ranking over all 515,080 accounts, §4.2 still describes a 70/30 split
+  (tasks 7, 14).
+- The base directed score's AUC-ROC moving 41.2 % → 45.5 % is **only** the disclosed
+  `c5fba86` fix: the undirected measure files are byte-identical across the two runs and the
+  directed files differ on exactly the 245,725 empty-level-2 nodes (task 15).
+- Ties are not a footnote: `ties@1000` is 143,755 / 112,427 for the base undirected / directed
+  score and `ties@10` is 515,071 for FlowScope, so those P@K depend on row order
+  (tasks 14, 20).
+- Per-account out-of-fold scores are **not persisted** anywhere; the activity-stratified and
+  motif-level analyses (tasks 17, 18) wait on task 16, which adds the writer.
 
 **Task ordering is not free.** Three tasks have hard dependencies. All three are now
 code-complete; the chain still governs **re-runs** — a tree/boost re-run picks up
