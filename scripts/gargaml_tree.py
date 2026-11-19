@@ -24,6 +24,7 @@ from src.utils.graph_processing import parse_hubs, parse_resolution, reduce_grap
 from src.utils.evaluation import (
     CUT_OFFS,
     HEADLINE_CUTOFFS,
+    OOF_CELLS,
     SEED,
     cv_splits,
     evaluate_model,
@@ -32,9 +33,11 @@ from src.utils.evaluation import (
     metric_records,
     model_scores,
     nan_metrics,
+    oof_frame,
     single_class_reason,
     write_folds,
     write_metrics,
+    write_oof,
 )
 from src.utils.features import (
     FEATURE_CONFIGS,
@@ -48,7 +51,7 @@ from src.utils.features import (
 )
 from src.utils.hyperparameters import write_hyperparameters
 from src.utils.naming import gargaml_key, pretty_config
-from src.utils.runtime import (allocated_cpus, env_override, select_datasets,
+from src.utils.runtime import (allocated_cpus, as_bool, as_list, env_override, select_datasets,
                                echo_config, resolve_results_dir)
 
 from sklearn import tree
@@ -90,8 +93,20 @@ def dataset_settings(dataset):
     ("HI-Small_bank012") to its base dataset's entry.
     """
     overrides = DATASET_SETTINGS.get(parse_view(dataset)[0], {})
-    return (overrides.get("cut_offs", CUT_OFFS),
-            overrides.get("targets", TARGET_COLUMNS))
+    cut_offs = overrides.get("cut_offs", CUT_OFFS)
+    targets = overrides.get("targets", TARGET_COLUMNS)
+
+    # GARGAML_CUTOFFS / GARGAML_TARGETS (comma-separated; unset = the sweep
+    # above) narrow it further, for a subset run such as the out-of-fold
+    # scores of OOF_CELLS. A reduced sweep writes its omitted cells as NaN
+    # gaps, so run it with its own GARGAML_RESULTS_DIR -- never over a full one.
+    cut_offs = env_override("cutoffs", cut_offs, lambda raw: [float(c) for c in as_list(raw)])
+    targets = env_override("targets", targets, as_list)
+    unknown = [c for c in cut_offs if c not in CUT_OFFS] + [t for t in targets if t not in TARGET_COLUMNS]
+    if unknown:
+        raise ValueError("not in the sweep this script iterates (CUT_OFFS, TARGET_COLUMNS): "
+                         + str(unknown))
+    return cut_offs, targets
 
 # 0 = single 70/30 stratified holdout (holdout_split, no fold column). >=2 =
 # that many stratified folds (cv_splits, pooled out-of-fold pass, fold-std
@@ -112,6 +127,9 @@ DATASETS = select_datasets(DATASETS)
 N_FOLDS = env_override("n_folds", N_FOLDS, int)
 N_CPU = env_override("n_cpu", N_CPU, int)
 RESULTS_DIR = resolve_results_dir()
+# Per-account out-of-fold scores of OOF_CELLS go to <dataset>_<direction><suffix>_oof_scores.*
+# (a new file beside the metrics). GARGAML_WRITE_OOF=0 turns it off.
+WRITE_OOF = env_override("write_oof", True, as_bool)
 
 # CV is scoped to IBM data; the 66 synthetic datasets keep the single 70/30
 # holdout because the Friedman/Nemenyi test is specified over that N=66, so
@@ -444,6 +462,7 @@ def run_config(laundering_combined, dataset, directed, config, seed=SEED,
     ]
 
     records = []
+    oof_frames = []  # per-account out-of-fold scores of OOF_CELLS, written once at the end
 
     X_df = laundering_combined[gargaml_columns]
     labels = laundering_combined[list(targets)]
@@ -556,7 +575,9 @@ def run_config(laundering_combined, dataset, directed, config, seed=SEED,
         oof_scores = {model_key: pd.Series(np.nan, index=X_df.index) for model_key, _ in models}
         oof_preds = {model_key: pd.Series(np.nan, index=X_df.index) for model_key, _ in models}
 
-        for _ in range(N_FOLDS):
+        fold_of = pd.Series(-1, index=X_df.index)  # the fold each account was a test account in
+
+        for fold in range(N_FOLDS):
             fold_records, scores, preds, log = next(fits)
             print(log, end="")
             records += fold_records
@@ -564,6 +585,7 @@ def run_config(laundering_combined, dataset, directed, config, seed=SEED,
                 if model_key in scores:
                     oof_scores[model_key].loc[scores[model_key].index] = scores[model_key]
                     oof_preds[model_key].loc[preds[model_key].index] = preds[model_key]
+                    fold_of.loc[scores[model_key].index] = fold
 
         # Pooled out-of-fold pass (fold=-1): one row per model, ranked over
         # the whole population -- the population the alert-queue ranking
@@ -583,11 +605,18 @@ def run_config(laundering_combined, dataset, directed, config, seed=SEED,
                 model = model_key, **pooled_context
             )
 
+        if WRITE_OOF and (cell["cutoff"], cell["target"]) in OOF_CELLS:
+            oof_frames += [oof_frame(oof_scores[model_key], y.values, fold_of.values,
+                                     cell["cutoff"], cell["target"], model_key)
+                           for model_key, _ in models]
+
     fits.close() # shuts the pool down; every task has been consumed
     workers = max(1, min(N_CPU, len(tasks)))
     print("  fitted "+str(len(tasks))+" splits on "+str(workers)+" worker(s) in "
           +f"{(timeit.default_timer() - start) / 60:.1f} min"
           +(f"; peak worker memory {_peak_worker_memory_gb():.1f} GB" if workers > 1 else ""))
+
+    write_oof(oof_frames, dataset, str_directed, suffix=suffix, results_dir=RESULTS_DIR)
 
     return write_metrics(records, dataset, str_directed, suffix=suffix,
                          results_dir=RESULTS_DIR, write_std=(N_FOLDS >= 2))

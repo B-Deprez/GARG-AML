@@ -81,8 +81,10 @@ merged and superseded; the name is set when the branch is created). Never work o
 - Ties are not a footnote: `ties@1000` is 143,755 / 112,427 for the base undirected / directed
   score and `ties@10` is 515,071 for FlowScope, so those P@K depend on row order
   (tasks 14, 20).
-- Per-account out-of-fold scores are **not persisted** anywhere; the activity-stratified and
-  motif-level analyses (tasks 17, 18) wait on task 16, which adds the writer.
+- Per-account out-of-fold scores were **not persisted** anywhere; task 16 added the writer
+  (`evaluation.write_oof`, `OOF_CELLS`) and hooks in `gargaml_tree.py` / `graphsage_baseline.py`,
+  but **no result file holds them until the headline cells are re-run** — the
+  activity-stratified and motif-level analyses (tasks 17, 18) wait on that run.
 
 **Task ordering is not free.** Three tasks have hard dependencies. All three are now
 code-complete; the chain still governs **re-runs** — a tree/boost re-run picks up
@@ -438,6 +440,15 @@ which is why job 62171623 hit its 16 h limit.
 `gargaml_tree.py` until task 3 (sklearn breaks tied splits at random, so an unseeded tree
 is not reproducible run to run; any tree result written before that fix is not comparable). Keep these fixed when comparing runs. Task 7's 5-fold CV keeps 1997
 as the `StratifiedKFold` shuffle seed, so the partition is reproducible.
+
+**Seeds fix the results only within one software environment** (measured in task 16): the
+same seeded tree/boosting run on HI-Small reproduces the original script bit for bit in one
+environment, but differs from the rows in `results-revision/` (written on VSC, numpy 2) in 133 of
+706 metric rows when run locally (scikit-learn 1.3.0, numpy 1.24) — most in the tie-sensitive
+metrics, and in the decision tree more than in boosting. The fold partition is the same in both.
+So **re-run on VSC, in the environment that wrote the published rows, whenever a new file has to
+agree with them exactly**; locally, compare a new run with the *original code run in the same
+environment*, not with the files on disk.
 
 **Testing changes to the CV pipeline: use `N_FOLDS = 2`, not 5.** `gargaml_tree.py`'s
 `N_FOLDS` module constant (0 = original single 70/30 split, ≥2 = that many stratified

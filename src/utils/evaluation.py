@@ -99,6 +99,14 @@ SEED = 1997
 # switch -- e.g. gargaml_tree.py's N_FOLDS, where 0 means holdout_split.
 CV_FOLDS = 5
 
+# The cells whose per-account out-of-fold scores are persisted by write_oof: the
+# headline slice of the alert-queue tables (cut-offs 0.0 and 0.1 on the pooled
+# label and the two patterns GARG-AML targets). The whole 6 x 9 grid would be
+# nine times the volume for cells no analysis reads. Same cells as ALERT_CELLS
+# in scripts/build_tables.py; keep the two in step.
+OOF_CELLS = [(0.0, "Is Laundering"), (0.0, "SCATTER-GATHER"), (0.0, "GATHER-SCATTER"),
+             (0.1, "Is Laundering"), (0.1, "SCATTER-GATHER"), (0.1, "GATHER-SCATTER")]
+
 # Metrics that have a per-metric result file of their own; the visualisation
 # notebooks glob for those file names.
 LEGACY_METRICS = ["precision", "f1", "AUC_ROC", "AUC_PR"]
@@ -655,6 +663,66 @@ def write_metrics(records, dataset, str_directed, suffix="", results_dir="result
     print(f"  wrote {len(written)} result CSVs in the historical format")
 
     return long_df
+
+
+OOF_COLUMNS = ["account", "cutoff", "target", "model", "fold", "label", "score"]
+
+
+def oof_path(dataset, str_directed, suffix="", results_dir="results", ext="parquet"):
+    """Where :func:`write_oof` puts the per-account out-of-fold scores."""
+    return f"{results_dir}/{dataset}_{str_directed}{suffix}_oof_scores.{ext}"
+
+
+def oof_frame(score, label, fold, cutoff, target, model):
+    """Tidy rows for one (cut-off, target, model) cell.
+
+    ``score`` is the account-indexed out-of-fold score vector, ``label`` the 0/1
+    label and ``fold`` the fold in which each account was a test account (all
+    three the same length, in the same order). ``label`` travels with the score
+    so that every metric can be recomputed from this file alone.
+    """
+    return pd.DataFrame({
+        "account": np.asarray(score.index),
+        "cutoff": cutoff,
+        "target": target,
+        "model": model,
+        "fold": np.asarray(fold).astype(int),
+        "label": np.asarray(label).astype(int),
+        "score": np.asarray(score, dtype=float),
+    })[OOF_COLUMNS]
+
+
+def write_oof(frames, dataset, str_directed, suffix="", results_dir="results"):
+    """Persist the per-account out-of-fold scores of the :data:`OOF_CELLS`.
+
+    ``frames`` is a list of :func:`oof_frame` results, one per (cell, model).
+    Parquet when an engine is installed, gzipped CSV otherwise (no dependency
+    is added for this). Returns the path, or None when there was nothing to
+    write. It writes a *new* file beside the tidy metrics; nothing existing is
+    touched.
+    """
+    frames = [f for f in frames if len(f)]
+    if not frames:
+        return None
+    df = pd.concat(frames, ignore_index=True)[OOF_COLUMNS]
+    try:
+        path = oof_path(dataset, str_directed, suffix, results_dir, "parquet")
+        df.to_parquet(path, index=False)
+    except ImportError:
+        path = oof_path(dataset, str_directed, suffix, results_dir, "csv.gz")
+        df.to_csv(path, index=False)
+    print(f"  out-of-fold scores -> {path} ({len(df):,} rows)")
+    return path
+
+
+def read_oof(dataset, str_directed, suffix="", results_dir="results"):
+    """The frame :func:`write_oof` wrote, or None when no file exists."""
+    for ext, read in (("parquet", pd.read_parquet),
+                      ("csv.gz", lambda p: pd.read_csv(p, dtype={"account": str}))):
+        path = oof_path(dataset, str_directed, suffix, results_dir, ext)
+        if os.path.exists(path):
+            return read(path)
+    return None
 
 
 def aggregate_folds(long_df):

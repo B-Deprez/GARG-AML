@@ -111,13 +111,16 @@ from src.methods.graphsage import (
 from src.utils.evaluation import (
     CUT_OFFS,
     HEADLINE_CUTOFFS,
+    OOF_CELLS,
     SEED,
     aggregate_folds,
     evaluate_scores,
     metric_records,
     metrics_frame,
     nan_metrics,
+    oof_frame,
     write_metrics,
+    write_oof,
 )
 from src.utils.naming import pretty_config
 from src.utils.runtime import (env_override, select_datasets, echo_config, as_list,
@@ -193,6 +196,13 @@ CHECKPOINT_DIR = env_override(
 # GARGAML_PREPARE_ONLY=1: build the label, structure and feature caches and
 # exit without fitting -- see "Preparing on a CPU node" above.
 PREPARE_ONLY = env_override("prepare_only", False, as_bool)
+
+# Per-account out-of-fold scores of OOF_CELLS go to OUTPUT_DIR, as
+# <dataset>_undirected<suffix>_oof_scores.* (a new file beside the metrics).
+# GARGAML_WRITE_OOF=0 turns it off. A sweep split by target (GARGAML_TARGETS,
+# one job per target) leaves each part's file in that part's OUTPUT_DIR; the merge
+# below combines the tidy metrics only, so run OOF_CELLS as a single job.
+WRITE_OOF = env_override("write_oof", True, as_bool)
 
 # No N_FOLDS constant: the fold count and the fold values trained on are read
 # from results/<dataset>_folds.csv, so a local constant cannot drift out of
@@ -301,8 +311,12 @@ def checkpoint_path(dataset, config, cutoff, target, fold):
 
 
 def run_target(dataset, config, data, node_order, laundering_combined, folds_df,
-               cutoff, target, device, settings, eval_mask=None):
-    """Train and evaluate every fold for one (cut-off, target) cell."""
+               cutoff, target, device, settings, eval_mask=None, oof_sink=None):
+    """Train and evaluate every fold for one (cut-off, target) cell.
+
+    ``oof_sink``, a list, collects this cell's per-account out-of-fold scores
+    when the cell is one of ``OOF_CELLS``; None (the default) persists nothing.
+    """
     context = dict(dataset=dataset, direction="undirected", features=config,
                    cutoff=cutoff, target=target, seed=SEED)
 
@@ -414,6 +428,10 @@ def run_target(dataset, config, data, node_order, laundering_combined, folds_df,
         status = "ok"
     records += metric_records(metrics, status=status, n_test=len(pooled_y),
                               n_pos=int(pooled_y.sum()), model=MODEL_KEY, **pooled_context)
+
+    if oof_sink is not None and (cutoff, target) in OOF_CELLS:
+        oof_sink.append(oof_frame(pd.Series(pooled_scores, index=pd.Index(node_order)[eval_mask]),
+                                  pooled_y, fold_of_node[eval_mask], cutoff, target, MODEL_KEY))
 
     return records
 
@@ -534,14 +552,17 @@ def main():
             features=config, cutoff=np.nan, target="(all)", seed=SEED, fold=np.nan)
 
         records = []
+        oof_frames = []
 
         for cutoff in settings["cut_offs"]:
             for target in settings["targets"]:
                 print("\n--- cutoff="+str(cutoff)+"  target="+target+" ---")
                 records += run_target(dataset, config, data, node_order,
                                       laundering_combined, folds_df, cutoff, target,
-                                      device, settings, eval_mask=eval_mask)
+                                      device, settings, eval_mask=eval_mask,
+                                      oof_sink=oof_frames if WRITE_OOF else None)
 
+        write_oof(oof_frames, dataset, "undirected", suffix=suffix, results_dir=OUTPUT_DIR)
         write_metrics(records, dataset, "undirected", suffix=suffix,
                      results_dir=OUTPUT_DIR, write_std=True)
         all_records += preprocess_records + records
