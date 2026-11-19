@@ -4,6 +4,44 @@ import pandas as pd
 from .utils.neighbourhood_functions import summaries_neighbourhoors_node, degree_neighbours_node, combine_GARG_AML
 
 def calculate_score_directed(line, score_type="basic"):
+    """Eq. 14 for one node, from its nine block densities and block sizes.
+
+    ``score_type`` is the averaging convention:
+
+    ``"weighted_average"`` -- the convention of **every reported result**
+    (IBM, synthetic, tree models, sweeps, appendix experiments). ``high`` is the
+    mean of the densities of blocks 01 and 12, ``low`` the mean of the other
+    seven (00, 02, 10, 11, 20, 21, 22), each weighted by the block's
+    ``size_xy``: its number of *free* entries, i.e. those the structure does not
+    already fix at 0 or 1 (the diagonal, and the node's own row and column).
+    If a group's total size is 0 it falls back to the unweighted mean of its
+    densities. The score is ``high - low``, in [-1, 1].
+
+    ``"basic"`` -- the unweighted ``mean(...)`` exactly as Eq. 14 prints it.
+    Used by plots and worked examples only; no result table uses it.
+
+    Empty blocks. A block with no free entries gets a conventional density from
+    its measure function (``measure_functions_directed.py``):
+
+    ========================  =================================================
+    block                     density when it has no free entries
+    ========================  =================================================
+    01 (reward)               1
+    12 (reward)               1 if the node has level-2 neighbours, else 0
+    00, 02, 10, 11, 20, 21, 22  0 (penalty blocks)
+    ========================  =================================================
+
+    Under ``"weighted_average"`` an empty block has weight 0 and drops out of
+    its group; under ``"basic"`` it enters as the conventional value above.
+    Before commit c5fba86 block 12 returned 1 unconditionally and blocks
+    20/21/22 read the whole matrix when the node had no level 2
+    (``-0:`` slicing); scripts/audit_directed_change.py shows that this is the
+    whole difference between the earlier and the current results.
+
+    Returns ``(score, score_transposed)``. The second value scores the
+    transposed (reverse-flow) matrix; it is not part of the paper's score and no
+    script uses it.
+    """
     measure_00 = line["measure_00"]
     measure_01 = line["measure_01"]
     measure_02 = line["measure_02"]
@@ -86,6 +124,23 @@ def define_gargaml_scores_directed(results_df_measures, score_type="basic"):
     return results_df
 
 def calculate_score_undirected(line, score_type="basic"):
+    """Eq. 8 for one node, from its three block densities and block sizes.
+
+    ``"weighted_average"`` (the convention of every reported result)::
+
+        measure_2 - (size_1 * measure_1 + size_3 * measure_3) / (size_1 + size_3)
+
+    where ``size_1 = l_1 = m^2 - 3m + 2`` (``m - 1`` = the number of
+    second-order neighbours) and ``size_3 = l_3 = n^2 - n`` (``n`` = the number
+    of first-order neighbours) are the free entries of blocks 1 and 3. If both
+    are 0 the score is ``measure_2`` when block 2 has free entries
+    (``size_2 > 0``) and **-1** when the node has no neighbours at all.
+
+    ``"basic"``: ``measure_2 - (measure_1 + measure_3) / 2``.
+
+    Empty-block densities (``measure_functions_undirected.py``): block 1 -> 0,
+    block 2 -> 1, block 3 -> 0. Range [-1, 1].
+    """
     measure_1 = line["measure_1"]
     measure_2 = line["measure_2"]
     measure_3 = line["measure_3"]
