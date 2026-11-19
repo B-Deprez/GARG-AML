@@ -12,6 +12,41 @@ accompanies:
 
 ---
 
+## 0. Standing rule — change as little as possible, keep the structure
+
+**This applies to every task, in every round, and outranks any spec that seems to ask for
+more.** The codebase is a published research artefact under review: a reviewer or a future
+reader must still recognise it. Make the **smallest change that does the job** and keep the
+existing structure:
+
+- **Keep what exists.** The layout (`src/data`, `src/methods`, `src/utils`, `scripts/`), the
+  two-stage pipeline (block measures → models), the one shared evaluation path
+  (`src/utils/evaluation.py`), the dataset-string convention (`<dataset>[_bank<b>|_res<r>|…]`),
+  the `GARGAML_*` environment overrides, and every existing results path, filename, column and
+  column order stay as they are.
+- **Add, do not rewrite.** Prefer a new function, a new file, or an optional keyword argument
+  **whose default is today's behaviour**. A hook of a few lines at an existing call site beats a
+  refactor. Existing code keeps working unchanged when the new option is not used.
+- **Do not**: rename, move, reformat or "tidy" existing code; change a signature that other code
+  calls (add an optional argument instead); restructure a script or split/merge modules; alter
+  existing output files, tidy-schema columns or metric names (append, never insert or reorder);
+  change seeds, hyperparameters or defaults; add a dependency; reflow or mass-edit comments;
+  delete code you were not asked to delete.
+- **Before editing an existing file**, state what you will touch and why the same result cannot
+  be reached additively. **Afterwards** look at `git diff --stat`: changes to *existing* code
+  should be small and almost all additions; removals need a stated reason. A change that moves a
+  published number must be named as such in the commit and in the response letter.
+- **Prove it preserved behaviour:** `python scripts/check_golden.py` must pass before and after
+  anything under `src/methods/` or `src/utils/`, and a re-run of an already-published cell must
+  reproduce the rows already on disk.
+- **When a spec in `GARG-AML_code_changes.md` seems to need a larger change, stop and ask.** Do
+  not restructure on your own judgement; propose the smaller alternative first.
+
+New work follows the existing split — a module under `src/` where logic is reusable, a runnable
+entry point under `scripts/` — and may add files; it should not reshape files that are there.
+
+---
+
 ## 1. Read this first — current focus
 
 The repository is in a **peer-review revision cycle** — now **round 2** of the JFDS review.
