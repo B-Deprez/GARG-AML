@@ -99,8 +99,6 @@ wave-by-wave procedure for LI-Large.
 | Appendix tables and figures | `notebooks/BankObservability.ipynb` | `results/appendix_*.csv`, `results/appendix_*.pdf` |
 | Paper figures and tables for the two sensitivity studies (pre-processing sweep and hub removal; limited bank view) -- reads the files above, recomputes nothing | `notebooks/RobustnessStudies.ipynb` | `<results dir>/paper_robustness/fig_*.pdf` and `table_*.tex` with a `.csv` twin of each; cells resting on fewer than 30 positives are shown but flagged |
 | Directed-vs-undirected diagnosis | `scripts/directed_diagnosis.py` | `results/<dataset>_directed_diagnosis.csv` (per node: level census, reciprocal census, five score variants), `..._summary.csv` (means by ground-truth class and structural role), `..._directed_diagnosis_metrics.csv` (each variant through the shared metrics), and the pooled `results/directed_diagnosis_{summary,metrics}.csv` |
-| Is the directed base-score change between two result directories only the `c5fba86` fix? | `scripts/audit_directed_change.py --old results --new results-revision` | a pass/fail report on stdout and `<new dir>/audit_directed_change_<dataset>.csv`: undirected measure files identical, directed files differing only on the nodes with no second-order neighbours, only the fix's functions changed on the syntax tree, and (with `data/`) today's evaluator reproducing each run's stored AUC |
-| Do the paper's Appendix A worked examples agree with the code? | `scripts/check_appendix_examples.py` | a printed-vs-computed table on stdout and `results/appendix_examples_check.csv`; non-zero exit on any mismatch |
 | Which experiments have run, which are stale, which can be submitted next | `scripts/status.py` (`slurm/status.slurm` on the cluster) | a report on stdout; `status.csv` beside the results with `--csv` or from the job |
 | Revision tables: results, ablation, alert queue, fold variance, cost, Louvain sweep, edge severance and pattern splitting | `scripts/build_tables.py` | `results/table_*.tex` and a `.csv` twin of each, plus `results/table_coverage.csv` saying which model/config combinations are on disk and whether they predate the cross-validation |
 | Tree / boosting / GraphSAGE under a bank view | the model scripts above, run on a view name | the same files, under `results/<dataset>_bank<b>_*` |
@@ -112,21 +110,6 @@ from `results-0/` and `results-aa/`, and FlowScope's IBM tidy metrics from
 
 ### Experimental settings
 
-- **Score convention.** Every reported result uses `score_type="weighted_average"`
-  (`src/methods/gargaml_scores.py`): the high and low groups of Eq. 14 are
-  averaged with the block sizes — the number of *free* entries in each block —
-  as weights, exactly as the undirected score (Eq. 8) weights blocks 1 and 3 by
-  `l_1` and `l_3`. The unweighted `mean(...)` printed in Eq. 14 is the `basic`
-  form, used only for plots and worked examples. A block with no free entries has
-  weight 0 under the weighted score; its conventional density (block 01 → 1,
-  block 12 → 1 only if the node has level-2 neighbours, every other block → 0)
-  matters only for `basic`. The two docstrings in `gargaml_scores.py` give the
-  full definition and the empty-block table.
-  `scripts/check_appendix_examples.py` rebuilds the paper's Appendix A worked
-  examples from their printed adjacency matrices and compares every printed value
-  with the code; `scripts/audit_directed_change.py` shows that the directed base
-  score differs between the 2025 and the current result files only on the nodes
-  with no second-order neighbours (the fix of commit `c5fba86`).
 - **Reproducibility.** Louvain uses `seed=1997` and every scikit-learn split and
   estimator uses `random_state=1997`. Keep these fixed when comparing runs.
 - **Label cut-offs.** An account's label is its *propensity* — its
