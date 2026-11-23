@@ -72,6 +72,7 @@ from src.utils.reporting import (HEADLINE_CUTOFFS, HEADLINE_TARGETS,
                                  pattern_splitting_table, severance_table,
                                  sweep_table, ties_table, variance_table,
                                  write_table)
+from src.utils.reporting import model_label
 from src.utils.runtime import resolve_results_dir
 
 # A missing dataset is skipped with a message.
@@ -259,6 +260,61 @@ def build_score_sweep_tables(df, dataset, written):
         print("  score sweep ("+metric+"): "+str(table.shape))
 
 
+def build_strata_tables(dataset, written):
+    """Degree-stratified tables (R1b-1), from ``<dataset>_stratified_metrics.csv``.
+
+    One row per model, one column per stratum, for each headline cell: the
+    within-stratum AUC-PR, the number of true positives each stratum puts into
+    the pooled top-1000 queue, and the stratum sizes. A dagger marks a cell
+    resting on fewer than 30 positives.
+    """
+    path = RESULTS_DIR+"/"+dataset+"_stratified_metrics.csv"
+    if not os.path.exists(path):
+        return
+    df = pd.read_csv(path)
+    order = ({"all": 0, "degree_raw": 1, "degree_reduced": 2, "min_tx": 3})
+    for cutoff, target in ALERT_CELLS:
+        cell = df[(df["cutoff"] == cutoff) & (df["target"] == target)]
+        for stem, reading, metric, k, text in [
+                ("auc-pr", "within", "AUC_PR", None, "within-stratum AUC-PR"),
+                ("queue-tp", "queue", "queue_TP@K", 1000,
+                 "true positives each stratum contributes to the pooled top-1000"),
+                ("counts", "within", "AUC_PR", None, "accounts / positives per stratum")]:
+            sub = cell[(cell["reading"] == reading) & (cell["metric"] == metric)]
+            if k is not None:
+                sub = sub[sub["K"] == k]
+            if sub.empty:
+                continue
+            sub = sub.assign(
+                variant=[model_label(m, f) for m, f in zip(sub["model"], sub["features"])],
+                column=sub["stratum_kind"]+": "+sub["stratum"].astype(str))
+            if stem == "counts":
+                sub = sub.assign(value=sub["n"].map("{:,}".format)+" / "+sub["n_pos"].map("{:,.0f}".format))
+                sub = sub.drop_duplicates(["column"])
+                sub["variant"] = "accounts / positives"
+            else:
+                digits = 0 if "TP" in metric else 3
+                sub = sub.assign(value=[("--" if pd.isna(v) else f"{v:.{digits}f}")
+                                        +("\\dag" if t and not pd.isna(v) else "")
+                                        for v, t in zip(sub["value"], sub["thin"])])
+            sub = sub.assign(_order=sub["stratum_kind"].map(order))
+            columns = list(sub.sort_values(["_order", "stratum"], kind="mergesort")["column"].unique())
+            table = sub.pivot_table(index="variant", columns="column", values="value",
+                                    aggfunc="first")[columns]
+            written += write_table(
+                table, f"strata_{dataset}_{_slug(cutoff)}_{_slug(target)}_{stem}",
+                caption=(f"{text[0].upper()+text[1:]} on {dataset}, {target} at cut-off "
+                         f"{cutoff}, by degree bin and under a minimum transaction count "
+                         "(\\texttt{min\\_tx}). Models are scored on pooled out-of-fold "
+                         "scores; the base score is not fitted."),
+                label=f"tab:strata-{dataset.lower()}-{_slug(cutoff)}-{_slug(target)}-{stem}",
+                note=("\\dag{} marks a cell with fewer than 30 positives. Excluding an "
+                      "account removes it from the evaluated population; it is not "
+                      "labelled negative."),
+                wide=True, results_dir=RESULTS_DIR)
+    print("  strata tables written")
+
+
 def build_dataset(df, dataset, written):
     if df[df["dataset"] == dataset].empty:
         print("\n### "+dataset+" -- SKIPPED: no tidy metrics on disk ###")
@@ -270,6 +326,7 @@ def build_dataset(df, dataset, written):
     build_alert_tables(df, dataset, written)
     build_sweep_tables(df, dataset, written)
     build_score_sweep_tables(df, dataset, written)
+    build_strata_tables(dataset, written)
 
     for metric in METRICS:
         table = variance_table(df, dataset, metric=metric, n_folds=N_FOLDS)
