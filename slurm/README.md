@@ -348,6 +348,48 @@ done
   top level of `results-revision/`, so neither `VisualisationResults.ipynb`
   nor `build_tables.py` sees `graphsage_parts/` until wave C has run.
 
+### Out-of-fold scores and the degree strata (tasks 16-17)
+
+The degree-stratified tables (R1b-1) are computed from saved per-account
+out-of-fold scores; no model is refitted. Those scores come from two subset
+reruns of the six `OOF_CELLS` (cut-offs 0.0 and 0.1 x Is Laundering,
+SCATTER-GATHER, GATHER-SCATTER), written to `results-oof/` so the reduced sweep
+cannot leave NaN gaps in `results-revision/`. Run them here, not locally: seeded
+tree rows reproduce only in the environment that wrote the published ones.
+
+```bash
+mkdir -p results-oof && ln -sf "$PWD"/results-revision/HI-Small_GARGAML_*.csv results-oof/
+export GARGAML_CUTOFFS=0.0,0.1
+export GARGAML_TARGETS="Is Laundering,SCATTER-GATHER,GATHER-SCATTER"
+# Tree + boosting, all configs, both directions (CPU, under an hour).
+tr=$(GARGAML_RESULTS_DIR=results-oof slurm/submit.sh slurm/tree.slurm HI-Small)
+# GraphSAGE, both configs, ONE job: reads results-revision, writes results-oof,
+# resumes from the published sweep's checkpoints so it only runs inference.
+gs=$(GARGAML_RESULTS_DIR=results-revision GARGAML_OUTPUT_DIR=results-oof \
+     GARGAML_CHECKPOINT_DIR=$VSC_SCRATCH/gargaml/checkpoints_full \
+     slurm/submit.sh slurm/graphsage.slurm HI-Small)
+unset GARGAML_CUTOFFS GARGAML_TARGETS
+# The strata: reads results-oof/ and results-revision/, writes results-revision/.
+st=$(slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small --dependency=afterok:$tr:$gs)
+slurm/submit.sh slurm/collect.slurm all --dependency=afterany:$st   # table_strata_*
+```
+
+- **The checkpoint folder.** `graphsage.slurm` defaults to
+  `$VSC_SCRATCH/gargaml/checkpoints`; the published HI-Small sweep wrote
+  `checkpoints_full`. With the default all 60 fits are retrained (about 35 min
+  of A100 time) and, GPU training not being bit-reproducible, the scores are no
+  longer the published ones. Check that `results-oof/HI-Small_graphsage_runs.csv`
+  has a non-zero `resumed_from_epoch` and the published `fit_seconds`. All 60
+  fits early-stopped under the default 50-epoch cap, so set no `GARGAML_EPOCHS`.
+- **One GraphSAGE job, not one per target.** The per-target merge combines the
+  metrics only, not the out-of-fold files.
+- **Check the lists arrived.** The tree log must say `sweep: 2 cut-offs x 3
+  targets`, the GraphSAGE `.out`'s first line `targets=Is Laundering,...`; each
+  run logs an `out-of-fold scores -> ...` line per file.
+- **The strata job fails on a missing input** (any of the out-of-fold files or
+  measure files) rather than writing tables without that model, which is what
+  the script alone would do. `GARGAML_ALLOW_MISSING_OOF=1` overrides it.
+
 ---
 
 ## What depends on what
