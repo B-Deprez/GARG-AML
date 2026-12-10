@@ -73,6 +73,7 @@ from src.utils.reporting import (HEADLINE_CUTOFFS, HEADLINE_TARGETS,
                                  sweep_table, ties_table, variance_table,
                                  write_table)
 from src.utils.reporting import model_label
+from src.utils.naming import MODEL_ORDER
 from src.utils.runtime import resolve_results_dir
 
 # A missing dataset is skipped with a message.
@@ -286,7 +287,7 @@ def build_strata_tables(dataset, written):
             if sub.empty:
                 continue
             sub = sub.assign(
-                variant=[model_label(m, f) for m, f in zip(sub["model"], sub["features"])],
+                variant=[_strata_label(m, f) for m, f in zip(sub["model"], sub["features"])],
                 column=sub["stratum_kind"]+": "+sub["stratum"].astype(str))
             if stem == "counts":
                 sub = sub.assign(value=sub["n"].map("{:,}".format)+" / "+sub["n_pos"].map("{:,.0f}".format))
@@ -315,6 +316,87 @@ def build_strata_tables(dataset, written):
     print("  strata tables written")
 
 
+# The paper's degree-bucket table (R1b-1): raw-degree buckets as columns, the
+# share of positives per bucket, then four metrics per model; cut-off 0 only.
+STRATA_PAPER_CUTOFF = 0.0
+STRATA_PAPER_KIND = "degree_raw"
+STRATA_PAPER_METRICS = [("AUC_ROC", None, "AUC-ROC"), ("AUC_PR", None, "AUC-PR"),
+                        ("f1", None, "F1"), ("P@K", 1000, "P@1000")]
+# Row blocks: base score, the published models, the degree-only ablation, GraphSAGE.
+STRATA_FEATURE_ORDER = ["score", "full", "topology",
+                        "topology (GraphSAGE)", "attributes (GraphSAGE)"]
+
+
+def _strata_label(model, features):
+    """model_label for a stratified row, whose file calls the base score's
+    config ``score`` and GraphSAGE's ``<config> (GraphSAGE)``."""
+    return model_label(model, {"score": "full"}.get(features, features.replace(" (GraphSAGE)", "")))
+
+
+def build_strata_paper_tables(dataset, written):
+    """One table per cut-off-0 target from ``<dataset>_stratified_metrics.csv``:
+    columns All + the raw-degree buckets, a row with the share of positives in
+    each, then AUC-ROC / AUC-PR / F1 / P@1000 per model (within-bucket)."""
+    path = RESULTS_DIR+"/"+dataset+"_stratified_metrics.csv"
+    if not os.path.exists(path):
+        return
+    df = pd.read_csv(path)
+    df = df[(df["reading"] == "within") & (df["cutoff"] == STRATA_PAPER_CUTOFF)
+            & df["stratum_kind"].isin(["all", STRATA_PAPER_KIND])]
+    for target in [t for c, t in ALERT_CELLS if c == STRATA_PAPER_CUTOFF]:
+        cell = df[df["target"] == target]
+        if cell.empty:
+            continue
+        column = lambda s: "All" if s == "all" else s.replace(">", "$>$").replace("-", "--")
+        columns = [column(s) for s in cell["stratum"].unique()]  # the file's bucket order
+        cell = cell.assign(column=cell["stratum"].map(column),
+                           variant=[_strata_label(m, f) for m, f in zip(cell["model"], cell["features"])],
+                           _order=[(STRATA_FEATURE_ORDER.index(f) if f in STRATA_FEATURE_ORDER else 99,
+                                    MODEL_ORDER.index(m) if m in MODEL_ORDER else 99)
+                                   for m, f in zip(cell["model"], cell["features"])])
+        cell = cell.drop_duplicates(["variant", "column", "metric", "K"])  # topology read twice
+        variants =list(cell.sort_values("_order", kind="mergesort")["variant"].unique())
+
+        # Share of positives per bucket, from the first model's rows. Every model
+        # is evaluated on the same accounts; say so if one is not.
+        sizes = cell[cell["metric"] == "AUC_ROC"].drop_duplicates(["variant", "column"])
+        if (sizes.groupby("column")[["n", "n_pos"]].nunique() > 1).any().any():
+            print("  WARNING strata "+target+": models differ in bucket size; "
+                  "positives row is "+variants[0]+"'s")
+        first = sizes[sizes["variant"] == variants[0]].set_index("column")
+        share = (100 * first["n_pos"] / first["n"]).map(
+            lambda p: "--" if pd.isna(p) else ("$<$0.01" if 0 < p < 0.005 else f"{p:.2f}"))
+        rows = {("", "Positives (\\%)"): share}
+
+        for variant in variants:
+            mine = cell[cell["variant"] == variant]
+            for metric, k, name in STRATA_PAPER_METRICS:
+                sub = mine[mine["metric"] == metric]
+                if k is not None:
+                    sub = sub[sub["K"] == k]
+                ties = mine[(mine["metric"] == "ties@K") & (mine["K"] == k)].set_index("column")["value"]
+                rows[(variant, name)] = pd.Series({
+                    r.column: ("--" if pd.isna(r.value) else f"{r.value:.3f}")
+                    + ("\\dag" if r.thin and not pd.isna(r.value) else "")
+                    + ("\\ddag" if k is not None and ties.get(r.column, 1) > 1 else "")
+                    for r in sub.itertuples()})
+        table = pd.DataFrame(rows).T.reindex(columns=columns)
+        written += write_table(
+            table, f"strata_paper_{dataset}_{_slug(STRATA_PAPER_CUTOFF)}_{_slug(target)}",
+            caption=(f"Results per degree bucket on {dataset}, {target} at cut-off "
+                     f"{STRATA_PAPER_CUTOFF}. Columns: the number of distinct counterparties "
+                     "in the full transaction graph (0 = self-transactions only). "
+                     "Positives: share of the bucket's accounts labelled positive. "
+                     "Metrics are computed within the bucket on pooled out-of-fold "
+                     "scores (the base score is not fitted); F1 at score $>$ 0.5."),
+            label=f"tab:strata-paper-{dataset.lower()}-{_slug(STRATA_PAPER_CUTOFF)}-{_slug(target)}",
+            note=("\\dag{} fewer than 30 positives in the bucket. \\ddag{} the 1,000th "
+                  "account sits in a group of tied scores, so P@1000 depends on row order. "
+                  "A bucket of fewer than 1,000 accounts is ranked in full."),
+            wide=True, results_dir=RESULTS_DIR)
+    print("  strata paper tables written")
+
+
 def build_dataset(df, dataset, written):
     if df[df["dataset"] == dataset].empty:
         print("\n### "+dataset+" -- SKIPPED: no tidy metrics on disk ###")
@@ -327,6 +409,7 @@ def build_dataset(df, dataset, written):
     build_sweep_tables(df, dataset, written)
     build_score_sweep_tables(df, dataset, written)
     build_strata_tables(dataset, written)
+    build_strata_paper_tables(dataset, written)
 
     for metric in METRICS:
         table = variance_table(df, dataset, metric=metric, n_folds=N_FOLDS)

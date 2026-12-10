@@ -77,6 +77,13 @@ DEGREE_LABELS = ["0", "1", "2-10", "11-100", ">100"]
 MIN_TX = [1, 2, 5, 10]
 THIN_POSITIVES = 30
 
+# Precision and F1 need a decision rule; every model's published one is
+# score > 0.5 (tree/boosting predict(), i.e. predict_proba > 0.5 up to a score
+# of exactly 0.5; graphsage_baseline.py's pooled rule; distribution_scores.py's
+# SCORE_THRESHOLD for the base score), so the `all` stratum reproduces the
+# pooled precision / F1 rows.
+DECISION_THRESHOLD = 0.5
+
 # Models read from the out-of-fold files: (file direction, file suffix, features).
 # gargaml_tree.py writes <dataset>_<direction><suffix>_oof_scores.*; `topology`
 # is direction-free, so it is looked for under both directions.
@@ -151,12 +158,11 @@ def evaluate_cell(frame, cov, masks, context):
         cell = dict(context, stratum_kind=kind, stratum=label, reading="within",
                     n=int(keep.sum()), thin=int(y_s.sum()) < THIN_POSITIVES)
         try:  # a stratum without both classes has no AUC; reported, not dropped
-            metrics = evaluate_scores(y_s, s_s, alert_sizes=ALERT_SIZES)
-            metrics.pop("precision"), metrics.pop("f1")  # no stated decision rule here
+            metrics = evaluate_scores(y_s, s_s, y_pred=(s_s > DECISION_THRESHOLD).astype(int),
+                                      alert_sizes=ALERT_SIZES)
             status = "ok"
         except Exception as exc:
             metrics = nan_metrics()
-            metrics.pop("precision"), metrics.pop("f1")
             status = "skipped: " + str(exc)
         records += metric_records(metrics, status=status, n_test=cell["n"],
                                   n_pos=int(y_s.sum()), **cell)
