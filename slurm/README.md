@@ -431,6 +431,25 @@ st=$(slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small --dependency=aft
 - **Check the lists arrived:** the `.out`'s first line must say
   `targets=Is Laundering,...`.
 
+**LI-Large: base score only.** There are no LI-Large out-of-fold scores, so its
+strata rows are the base GARG-AML score, both directions, on the six
+`OOF_CELLS`. It needs only the two measure files already in
+`results-revision/`, no tree job. The covariate pass builds the full 176M-edge
+NetworkX graph and its Louvain reduction, then parses the labels, as the
+LI-Large tree and pattern-splitting jobs do, so give it their envelope (peak
+and runtime unmeasured):
+
+```bash
+sl=$(GARGAML_ALLOW_MISSING_OOF=1 slurm/submit.sh slurm/stratified_evaluation.slurm \
+     LI-Large --time=16:00:00 --mem=200g)
+```
+
+- **The `.err` lists every out-of-fold file as missing**; that is expected. A
+  measure file in that list is not: stop and copy it into `results-revision/`.
+- **Copy back** `results-revision/LI-Large_{covariates,stratified_metrics,stratified_diagnostics}.csv`
+  and run `build_tables.py` as above. It already loops over LI-Large and writes
+  `table_strata_LI-Large_*` and `table_strata_paper_LI-Large_*`.
+
 ---
 
 ## What depends on what

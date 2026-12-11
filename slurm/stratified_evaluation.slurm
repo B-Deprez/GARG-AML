@@ -12,9 +12,11 @@
 # SUBMIT   slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small
 #          After the two OOF runs: --dependency=afterok:$tree_oof:$sage_oof
 #          (see "Out-of-fold scores and the degree strata" in slurm/README.md).
-# ARRAY    None. HI-Small only: the OOF scores exist for HI-Small only (task 16),
-#          and the covariate pass reads the whole transactions file and builds
-#          a NetworkX graph in memory, which LI-Large will not fit.
+# ARRAY    None. The OOF scores exist for HI-Small only (task 16), so LI-Large
+#          gives base-score rows only (GARGAML_ALLOW_MISSING_OOF=1). Its covariate
+#          pass reads the whole transactions file and builds a NetworkX graph in
+#          memory, which does not fit 64g: add --time=16:00:00 --mem=200g, as
+#          for the other LI-Large jobs (see slurm/README.md).
 # PREREQ   In $GARGAML_OOF_DIR (default results-oof/), the out-of-fold files
 #          <dataset>_{undirected,directed}_oof_scores, one of
 #          <dataset>_{undirected,directed}_topology_oof_scores, and
