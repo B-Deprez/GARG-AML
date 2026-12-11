@@ -325,6 +325,9 @@ STRATA_PAPER_METRICS = [("AUC_ROC", None, "AUC-ROC"), ("AUC_PR", None, "AUC-PR")
 # Row blocks: base score, the published models, the degree-only ablation, GraphSAGE.
 STRATA_FEATURE_ORDER = ["score", "full", "topology",
                         "topology (GraphSAGE)", "attributes (GraphSAGE)"]
+# The paper table shows the GARG-AML models only: the base score and the
+# published Tree/Boosting on GARG-AML features, both directions.
+STRATA_PAPER_FEATURES = ["score", "full"]
 
 
 def _strata_label(model, features):
@@ -342,7 +345,8 @@ def build_strata_paper_tables(dataset, written):
         return
     df = pd.read_csv(path)
     df = df[(df["reading"] == "within") & (df["cutoff"] == STRATA_PAPER_CUTOFF)
-            & df["stratum_kind"].isin(["all", STRATA_PAPER_KIND])]
+            & df["stratum_kind"].isin(["all", STRATA_PAPER_KIND])
+            & df["features"].isin(STRATA_PAPER_FEATURES)]
     for target in [t for c, t in ALERT_CELLS if c == STRATA_PAPER_CUTOFF]:
         cell = df[df["target"] == target]
         if cell.empty:

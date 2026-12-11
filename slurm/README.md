@@ -351,44 +351,85 @@ done
 ### Out-of-fold scores and the degree strata (tasks 16-17)
 
 The degree-stratified tables (R1b-1) are computed from saved per-account
-out-of-fold scores; no model is refitted. Those scores come from two subset
-reruns of the six `OOF_CELLS` (cut-offs 0.0 and 0.1 x Is Laundering,
-SCATTER-GATHER, GATHER-SCATTER), written to `results-oof/` so the reduced sweep
-cannot leave NaN gaps in `results-revision/`. Run them here, not locally: seeded
-tree rows reproduce only in the environment that wrote the published ones.
+out-of-fold scores; no model is refitted. Those scores come from a subset rerun
+of the six `OOF_CELLS` (cut-offs 0.0 and 0.1 x Is Laundering, SCATTER-GATHER,
+GATHER-SCATTER), written to `results-oof/` so the reduced sweep cannot leave NaN
+gaps in `results-revision/`. Run it here, not locally: seeded tree rows
+reproduce only in the environment that wrote the published ones.
+
+The paper's degree-bucket table (`table_strata_paper_*`) shows the GARG-AML
+models only -- the base score and the published Tree/Boosting, both
+directions -- so it needs the tree subset run and nothing on a GPU. GraphSAGE
+is optional (below); only the full `table_strata_*` tables use it.
 
 ```bash
-mkdir -p results-oof && ln -sf "$PWD"/results-revision/HI-Small_GARGAML_*.csv results-oof/
+mkdir -p results-revision results-oof
+# Block measures -- only when results-revision/ lacks them (~5 min per
+# direction). If they are on disk, drop these two lines and the tree job's
+# --dependency.
+mu=$(slurm/submit.sh slurm/measures_ibm_undir.slurm HI-Small)
+md=$(slurm/submit.sh slurm/measures_ibm_dir.slurm HI-Small)
+# Named, not globbed: the measure files may not exist yet.
+ln -sf "$PWD/results-revision/HI-Small_GARGAML_undirected.csv" \
+       "$PWD/results-revision/HI-Small_GARGAML_directed.csv" results-oof/
 export GARGAML_CUTOFFS=0.0,0.1
 export GARGAML_TARGETS="Is Laundering,SCATTER-GATHER,GATHER-SCATTER"
-# Tree + boosting, all configs, both directions (CPU, under an hour).
-tr=$(GARGAML_RESULTS_DIR=results-oof slurm/submit.sh slurm/tree.slurm HI-Small)
-# GraphSAGE, both configs, ONE job: reads results-revision, writes results-oof,
-# resumes from the published sweep's checkpoints so it only runs inference.
-gs=$(GARGAML_RESULTS_DIR=results-revision GARGAML_OUTPUT_DIR=results-oof \
-     GARGAML_CHECKPOINT_DIR=$VSC_SCRATCH/gargaml/checkpoints_full \
-     slurm/submit.sh slurm/graphsage.slurm HI-Small)
+# Tree + boosting, all configs, both directions (CPU, under an hour). Also
+# writes results-oof/HI-Small_folds.csv for exactly these six cells.
+tr=$(GARGAML_RESULTS_DIR=results-oof slurm/submit.sh slurm/tree.slurm HI-Small \
+     --dependency=afterok:$mu:$md)
 unset GARGAML_CUTOFFS GARGAML_TARGETS
 # The strata: reads results-oof/ and results-revision/, writes results-revision/.
-st=$(slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small --dependency=afterok:$tr:$gs)
-slurm/submit.sh slurm/collect.slurm all --dependency=afterany:$st   # table_strata_*
+# The override lets it run without the GraphSAGE files.
+st=$(GARGAML_ALLOW_MISSING_OOF=1 slurm/submit.sh slurm/stratified_evaluation.slurm \
+     HI-Small --dependency=afterok:$tr)
+echo "meas=$mu,$md tree=$tr strata=$st"
 ```
 
-- **The checkpoint folder.** `graphsage.slurm` defaults to
-  `$VSC_SCRATCH/gargaml/checkpoints`; the published HI-Small sweep wrote
-  `checkpoints_full`. With the default all 60 fits are retrained (about 35 min
-  of A100 time) and, GPU training not being bit-reproducible, the scores are no
-  longer the published ones. Check that `results-oof/HI-Small_graphsage_runs.csv`
-  has a non-zero `resumed_from_epoch` and the published `fit_seconds`. All 60
-  fits early-stopped under the default 50-epoch cap, so set no `GARGAML_EPOCHS`.
-- **One GraphSAGE job, not one per target.** The per-target merge combines the
-  metrics only, not the out-of-fold files.
 - **Check the lists arrived.** The tree log must say `sweep: 2 cut-offs x 3
-  targets`, the GraphSAGE `.out`'s first line `targets=Is Laundering,...`; each
-  run logs an `out-of-fold scores -> ...` line per file.
+  targets`, and it logs an `out-of-fold scores -> ...` line per file.
+- **Rebuilt measures.** `md5sum results-revision/HI-Small_GARGAML_*.csv`
+  against the published files (undirected `0ba1c78747e1bc1fa5ed403ca5edd863`,
+  directed `5930b7e294d09b7407fa0fd9cda8335a`). A mismatch can be row order
+  alone; the decisive check is that the tree subset's
+  `results-oof/HI-Small_{undirected,directed}_metrics.csv` equal the published
+  rows in `results-revision/` exactly, on `[model, cutoff, target, fold,
+  metric, K]`.
 - **The strata job fails on a missing input** (any of the out-of-fold files or
   measure files) rather than writing tables without that model, which is what
-  the script alone would do. `GARGAML_ALLOW_MISSING_OOF=1` overrides it.
+  the script alone would do. `GARGAML_ALLOW_MISSING_OOF=1` overrides it and
+  prints what it skips -- expected to be the two GraphSAGE files here.
+- **Build the tables locally** when `results-revision/` on the cluster is not
+  complete: copy back `results-oof/*_oof_scores.*`, `results-oof/*_metrics.csv`
+  and `results-revision/HI-Small_{covariates,stratified_metrics,stratified_diagnostics}.csv`,
+  then `GARGAML_RESULTS_DIR=results-revision python scripts/build_tables.py`.
+  It reads CSVs only, so the environment does not matter there.
+  `slurm/collect.slurm all --dependency=afterany:$st` does the same on the
+  cluster when everything is there.
+
+**Optional: GraphSAGE out-of-fold scores.** Submit before the `unset`, while
+the lists are still exported, and make the strata job wait on it too (without
+the override):
+
+```bash
+gs=$(GARGAML_RESULTS_DIR=results-oof GARGAML_OUTPUT_DIR=results-oof \
+     GARGAML_CHECKPOINT_DIR=$VSC_SCRATCH/gargaml/checkpoints_oof \
+     slurm/submit.sh slurm/graphsage.slurm HI-Small --dependency=afterok:$tr)
+st=$(slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small --dependency=afterok:$tr:$gs)
+```
+
+- **It waits on the tree job** for the fold file, and builds its caches in
+  `results-oof/` (about 90 s).
+- **It retrains.** The published sweep's checkpoints are no longer in scratch,
+  so the 60 fits are refitted (about 35 min of A100 time; all early-stopped
+  under the default 50-epoch cap, so set no `GARGAML_EPOCHS`). GPU training is
+  not bit-reproducible, so the scores differ slightly from the published
+  GraphSAGE rows, and `resumed_from_epoch` is 0. Not worth running on a Mac:
+  about 140 s per epoch on MPS against 1.6 s on the A100.
+- **One GraphSAGE job, not one per target.** The per-target merge combines the
+  metrics only, not the out-of-fold files.
+- **Check the lists arrived:** the `.out`'s first line must say
+  `targets=Is Laundering,...`.
 
 ---
 
