@@ -15,7 +15,7 @@ Strata are defined by label-free covariates only (never by label or score):
 
 * ``degree_raw``     distinct counterparties in the unreduced transaction graph;
 * ``degree_reduced`` the same after the Louvain reduction, i.e. what the score sees;
-  both binned as 1 / 2-10 / 11-100 / >100 (a ``0`` bin appears only if some account
+  both binned as 1 / 2 / 3-4 / 5-9 / >=10 (a ``0`` bin appears only if some account
   has no counterparty left);
 * ``min_tx``         eligibility ``n_tx >= m`` for m in MIN_TX, ``n_tx`` being the
   number of transactions the account takes part in (the propensity denominator).
@@ -71,9 +71,11 @@ from src.utils.runtime import env_override, resolve_results_dir, select_datasets
 DATASETS = ["HI-Small"]
 
 # Bin edges (upper bounds, inclusive) of the degree strata and the minimum
-# transaction counts. Fixed before any result was looked at.
-DEGREE_EDGES = [-1, 0, 1, 10, 100, np.inf]
-DEGREE_LABELS = ["0", "1", "2-10", "11-100", ">100"]
+# transaction counts. The degree bins are the ones task 17's plan fixed before any
+# result was looked at; a first run used 1 / 2-10 / 11-100 / >100, whose 2-10 bin
+# held 83 % of the HI-Small positives and whose >100 bin held 15 accounts.
+DEGREE_EDGES = [-1, 0, 1, 2, 4, 9, np.inf]
+DEGREE_LABELS = ["0", "1", "2", "3-4", "5-9", ">=10"]
 MIN_TX = [1, 2, 5, 10]
 THIN_POSITIVES = 30
 

@@ -317,8 +317,9 @@ def build_strata_tables(dataset, written):
 
 
 # The paper's degree-bucket table (R1b-1): raw-degree buckets as columns, the
-# share of positives per bucket, then four metrics per model; cut-off 0 only.
-STRATA_PAPER_CUTOFF = 0.0
+# share of positives per bucket, then four metrics per model; one table per
+# cut-off in STRATA_PAPER_CUTOFFS (the file name carries the cut-off).
+STRATA_PAPER_CUTOFFS = [0.0, 0.1]
 STRATA_PAPER_KIND = "degree_raw"
 STRATA_PAPER_METRICS = [("AUC_ROC", None, "AUC-ROC"), ("AUC_PR", None, "AUC-PR"),
                         ("f1", None, "F1"), ("P@K", 1000, "P@1000")]
@@ -328,6 +329,9 @@ STRATA_FEATURE_ORDER = ["score", "full", "topology",
 # The paper table shows the GARG-AML models only: the base score and the
 # published Tree/Boosting on GARG-AML features, both directions.
 STRATA_PAPER_FEATURES = ["score", "full"]
+# Buckets the paper table leaves out: degree 0 holds the accounts whose only
+# transactions are with themselves. They stay in All; the note gives their count.
+STRATA_PAPER_EXCLUDE = ["0"]
 
 
 def _strata_label(model, features):
@@ -337,21 +341,29 @@ def _strata_label(model, features):
 
 
 def build_strata_paper_tables(dataset, written):
-    """One table per cut-off-0 target from ``<dataset>_stratified_metrics.csv``:
+    """One table per paper cut-off and target from ``<dataset>_stratified_metrics.csv``:
     columns All + the raw-degree buckets, a row with the share of positives in
     each, then AUC-ROC / AUC-PR / F1 / P@1000 per model (within-bucket)."""
     path = RESULTS_DIR+"/"+dataset+"_stratified_metrics.csv"
     if not os.path.exists(path):
         return
     df = pd.read_csv(path)
-    df = df[(df["reading"] == "within") & (df["cutoff"] == STRATA_PAPER_CUTOFF)
+    df = df[(df["reading"] == "within") & df["cutoff"].isin(STRATA_PAPER_CUTOFFS)
             & df["stratum_kind"].isin(["all", STRATA_PAPER_KIND])
             & df["features"].isin(STRATA_PAPER_FEATURES)]
-    for target in [t for c, t in ALERT_CELLS if c == STRATA_PAPER_CUTOFF]:
-        cell = df[df["target"] == target]
+    for cutoff, target in [(c, t) for c, t in ALERT_CELLS if c in STRATA_PAPER_CUTOFFS]:
+        cell = df[(df["cutoff"] == cutoff) & (df["target"] == target)]
         if cell.empty:
             continue
-        column = lambda s: "All" if s == "all" else s.replace(">", "$>$").replace("-", "--")
+        dropped = cell[cell["stratum"].isin(STRATA_PAPER_EXCLUDE) & (cell["metric"] == "AUC_ROC")]
+        dropped = "".join(f" Degree {r.stratum} ({int(r.n):,} accounts with self-transactions "
+                          f"only, {int(r.n_pos):,} of them positive) is in All but has no column."
+                          for r in dropped.drop_duplicates("stratum").itertuples())
+        cell = cell[~cell["stratum"].isin(STRATA_PAPER_EXCLUDE)]
+        scored = ("on the base GARG-AML score, which is not fitted"
+                  if set(cell["features"]) == {"score"}
+                  else "on pooled out-of-fold scores (the base score is not fitted)")
+        column = lambda s: "All" if s == "all" else s.replace(">=", "$\\geq$").replace(">", "$>$").replace("-", "--")
         columns = [column(s) for s in cell["stratum"].unique()]  # the file's bucket order
         cell = cell.assign(column=cell["stratum"].map(column),
                            variant=[_strata_label(m, f) for m, f in zip(cell["model"], cell["features"])],
@@ -386,17 +398,17 @@ def build_strata_paper_tables(dataset, written):
                     for r in sub.itertuples()})
         table = pd.DataFrame(rows).T.reindex(columns=columns)
         written += write_table(
-            table, f"strata_paper_{dataset}_{_slug(STRATA_PAPER_CUTOFF)}_{_slug(target)}",
+            table, f"strata_paper_{dataset}_{_slug(cutoff)}_{_slug(target)}",
             caption=(f"Results per degree bucket on {dataset}, {target} at cut-off "
-                     f"{STRATA_PAPER_CUTOFF}. Columns: the number of distinct counterparties "
-                     "in the full transaction graph (0 = self-transactions only). "
+                     f"{cutoff}. Columns: the number of distinct counterparties "
+                     "in the full transaction graph. "
                      "Positives: share of the bucket's accounts labelled positive. "
-                     "Metrics are computed within the bucket on pooled out-of-fold "
-                     "scores (the base score is not fitted); F1 at score $>$ 0.5."),
-            label=f"tab:strata-paper-{dataset.lower()}-{_slug(STRATA_PAPER_CUTOFF)}-{_slug(target)}",
+                     "Metrics are computed within the bucket " + scored
+                     + "; F1 at score $>$ 0.5."),
+            label=f"tab:strata-paper-{dataset.lower()}-{_slug(cutoff)}-{_slug(target)}",
             note=("\\dag{} fewer than 30 positives in the bucket. \\ddag{} the 1,000th "
                   "account sits in a group of tied scores, so P@1000 depends on row order. "
-                  "A bucket of fewer than 1,000 accounts is ranked in full."),
+                  "A bucket of fewer than 1,000 accounts is ranked in full." + dropped),
             wide=True, results_dir=RESULTS_DIR)
     print("  strata paper tables written")
 
