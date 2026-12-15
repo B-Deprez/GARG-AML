@@ -231,11 +231,11 @@ slurm/submit.sh slurm/collect.slurm all
   # validated cells, higher cap
   GARGAML_EPOCHS=200 GARGAML_CONFIGS=attributes GARGAML_CUTOFFS=0.0,0.1,0.5 \
   GARGAML_OUTPUT_DIR=results-revision/graphsage_attr_ep200 \
-    slurm/submit.sh slurm/graphsage.slurm LI-Large --time=16:00:00 --mem=48g
+    slurm/submit.sh slurm/graphsage.slurm LI-Large --time=16:00:00 --mem=48g --export=ALL
   # unvalidated cut-off, same fixed 50 epochs as the topology config
   GARGAML_CONFIGS=attributes GARGAML_CUTOFFS=0.9 \
   GARGAML_OUTPUT_DIR=results-revision/graphsage_attr_0.9 \
-    slurm/submit.sh slurm/graphsage.slurm LI-Large --time=06:00:00 --mem=48g
+    slurm/submit.sh slurm/graphsage.slurm LI-Large --time=06:00:00 --mem=48g --export=ALL
   ```
   Needs the wave-3 caches and folds in `results-revision/`. A fit took ~1,165 s
   per 50 epochs (~23 s/epoch); 15 fits at a 200-epoch cap are at most ~19 h, but
@@ -372,22 +372,31 @@ md=$(slurm/submit.sh slurm/measures_ibm_dir.slurm HI-Small)
 # Named, not globbed: the measure files may not exist yet.
 ln -sf "$PWD/results-revision/HI-Small_GARGAML_undirected.csv" \
        "$PWD/results-revision/HI-Small_GARGAML_directed.csv" results-oof/
+# --export=ALL on every submit below: a Leuven job starts from a clean login
+# environment, so an export or a VAR=value prefix reaches it only with that
+# flag (without it, jobs 63214778/9 ran the full grid into results-revision/).
+# The lists stay exports: their commas cannot go inside --export=.
 export GARGAML_CUTOFFS=0.0,0.1
 export GARGAML_TARGETS="Is Laundering,SCATTER-GATHER,GATHER-SCATTER"
 # Tree + boosting, all configs, both directions (CPU, under an hour). Also
 # writes results-oof/HI-Small_folds.csv for exactly these six cells.
 tr=$(GARGAML_RESULTS_DIR=results-oof slurm/submit.sh slurm/tree.slurm HI-Small \
-     --dependency=afterok:$mu:$md)
+     --export=ALL --dependency=afterok:$mu:$md)
 unset GARGAML_CUTOFFS GARGAML_TARGETS
 # The strata: reads results-oof/ and results-revision/, writes results-revision/.
 # The override lets it run without the GraphSAGE files.
 st=$(GARGAML_ALLOW_MISSING_OOF=1 slurm/submit.sh slurm/stratified_evaluation.slurm \
-     HI-Small --dependency=afterok:$tr)
+     HI-Small --export=ALL --dependency=afterok:$tr)
 echo "meas=$mu,$md tree=$tr strata=$st"
 ```
 
 - **Check the lists arrived.** The tree log must say `sweep: 2 cut-offs x 3
   targets`, and it logs an `out-of-fold scores -> ...` line per file.
+  `results_dir=results-revision` on its first line means the variables did
+  not reach the job -- `scancel` it before it overwrites the published files.
+- **Out-of-fold files already in `results-revision/`** (a full-grid tree run
+  writes the same six cells whatever its sweep): add
+  `GARGAML_OOF_DIR=results-revision` to the strata job's prefix.
 - **Rebuilt measures.** `md5sum results-revision/HI-Small_GARGAML_*.csv`
   against the published files (undirected `0ba1c78747e1bc1fa5ed403ca5edd863`,
   directed `5930b7e294d09b7407fa0fd9cda8335a`). A mismatch can be row order
@@ -414,8 +423,8 @@ the override):
 ```bash
 gs=$(GARGAML_RESULTS_DIR=results-oof GARGAML_OUTPUT_DIR=results-oof \
      GARGAML_CHECKPOINT_DIR=$VSC_SCRATCH/gargaml/checkpoints_oof \
-     slurm/submit.sh slurm/graphsage.slurm HI-Small --dependency=afterok:$tr)
-st=$(slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small --dependency=afterok:$tr:$gs)
+     slurm/submit.sh slurm/graphsage.slurm HI-Small --export=ALL --dependency=afterok:$tr)
+st=$(slurm/submit.sh slurm/stratified_evaluation.slurm HI-Small --export=ALL --dependency=afterok:$tr:$gs)
 ```
 
 - **It waits on the tree job** for the fold file, and builds its caches in
@@ -440,8 +449,10 @@ LI-Large tree and pattern-splitting jobs do, so give it their envelope (peak
 and runtime unmeasured):
 
 ```bash
+# A full LI-Large tree run leaves out-of-fold files in results-revision/; add
+# GARGAML_OOF_DIR=results-revision to the prefix to include Tree/Boosting.
 sl=$(GARGAML_ALLOW_MISSING_OOF=1 slurm/submit.sh slurm/stratified_evaluation.slurm \
-     LI-Large --time=16:00:00 --mem=200g)
+     LI-Large --time=16:00:00 --mem=200g --export=ALL)
 ```
 
 - **The `.err` lists every out-of-fold file as missing**; that is expected. A
@@ -534,7 +545,7 @@ ls results/*_GARGAML_undirected.csv | wc -l
 sbatch --array=22-43 --time=02:00:00 --mem=16g slurm/measures_synth_dir.slurm
 
 # Deliberately recompute (e.g. the pending post-c5fba86 regeneration):
-GARGAML_FORCE=1 sbatch --array=44-65 --time=24:00:00 --mem=64g slurm/measures_synth_dir.slurm
+GARGAML_FORCE=1 sbatch --export=ALL --array=44-65 --time=24:00:00 --mem=64g slurm/measures_synth_dir.slurm
 ```
 
 Stage 2 and GraphSAGE do **not** resume at cell granularity. `gargaml_tree.py`
